@@ -182,6 +182,10 @@ form button { justify-self:start; }
 .study-dashed-white,.study-solid-yellow,.study-double-yellow { width:clamp(120px, 48vw, 205px); height:83px; padding:32px 0; border-radius:7px; background:#50566a; }
 .study-dashed-white i,.study-solid-yellow i,.study-double-yellow i { width:100%; height:4px; background:#ffdc64; }
 .study-dashed-white i { background:repeating-linear-gradient(90deg,white 0 24px,transparent 24px 37px); }
+.study-bike-box { width:min(235px, 55vw); grid-template-rows:16px 20px 10px 55px 24px; place-items:stretch; background:#414754; border-inline:7px solid #aab4bb; border-radius:6px; }
+.bike-box-crosswalk { grid-row:2; background:repeating-linear-gradient(90deg,#fff 0 15px,transparent 15px 25px); }
+.bike-box-marking { grid-row:4; display:grid; place-items:center; color:#fff; background:#087a4f; border-bottom:5px solid #fff; }
+.bike-box-marking svg { width:37px; height:37px; }
 .study-sections { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr)); gap:12px; margin-top:15px; }
 .study-sections article { border:1px solid var(--outline); border-radius:13px; padding:14px; }
 .study-sections p { margin:7px 0; }

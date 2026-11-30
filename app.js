@@ -297,6 +297,7 @@ function signArt(sign) {
     'dashed-white':['Broken white line between travel lanes','<i></i>'],
     'solid-yellow':['Solid yellow line in the middle of a road','<i></i>'],
     'double-yellow':['Two solid yellow centre lines','<i></i><i></i>'],
+    'bike-box':['Overhead view of a green rectangle with a white bicycle symbol between the solid white vehicle stop line and a striped crosswalk','<span class="bike-box-crosswalk"></span><span class="bike-box-marking">' + icon('bike') + '</span>'],
     'red-x':['Red X illuminated above the lane','<b>×</b>']
   };
   if (newSigns[sign]) {
