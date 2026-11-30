@@ -3,7 +3,8 @@
 const accountSite = 'https://quebec-road-ready-accounts.finechord4096.chatgpt.site';
 const cloud = {
   enabled:!!document.querySelector('meta[name="road-ready-accounts"]'),
-  loading:false, signedIn:false, profiles:[], active:null, busy:false, dirty:false, saving:null, conflict:null, error:''
+  loading:false, signedIn:false, authMode:'login', profiles:[], canImportPrevious:false,
+  active:null, busy:false, dirty:false, saving:null, conflict:null, error:''
 };
 const selectionKey = 'road-ready-profile';
 const draftKey = (id) => 'road-ready-pending-' + id;
@@ -18,20 +19,24 @@ function sessionValue(key, value) {
   }
 }
 
-async function accountRequest(path, method = 'GET', body) {
+async function requestJSON(path, method = 'GET', body) {
   const payload = body ? JSON.stringify(body) : undefined;
-  const response = await fetch('/api/profiles' + path, {
+  const response = await fetch(path, {
     method, cache:'no-store', body:payload,
     headers:payload ? {'Content-Type':'application/json'} : {},
     keepalive:!!payload && new TextEncoder().encode(payload).length < 60000
   });
   const result = await response.json();
-  if (!response.ok && response.status !== 409) {
+  if (!response.ok && !(response.status === 409 && result.profile)) {
     const error = new Error(result.error || 'Could not reach profile storage.');
     error.status = response.status;
     throw error;
   }
   return result;
+}
+
+function accountRequest(path, method = 'GET', body) {
+  return requestJSON('/api/profiles' + path,method,body);
 }
 
 function accountHeader() {
@@ -54,8 +59,15 @@ function accountPage() {
   const error = cloud.error ? '<p class="storage-warning" role="alert">' + safe(cloud.error) + '</p>' : '';
   if (cloud.loading) return heading + '<p role="status">Checking your sign-in…</p>';
   if (!cloud.signedIn) {
-    const signIn = (cloud.enabled ? '' : accountSite) + '/signin-with-chatgpt?return_to=%2F%23profiles';
-    return heading + error + '<div class="practice-layout"><section class="panel"><h2>Sign in to Road Ready</h2><p>Use your ChatGPT account to open your learner profiles and sync XP, test scores, drives and unfinished rounds across devices.</p><div class="round-actions"><a class="button primary" href="' + signIn + '" target="_top">Sign in with ChatGPT</a></div></section>' + guest + '</div>';
+    const register = cloud.authMode === 'register';
+    const content = cloud.enabled
+      ? '<form id="credentials-form"><label>Username<input name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="24" required></label>' +
+        '<label>Password<input name="password" type="password" autocomplete="' + (register ? 'new-password' : 'current-password') + '"' + (register ? ' minlength="12"' : '') + ' maxlength="128" required></label>' +
+        (register ? '<label>Confirm password<input name="confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><small>Use at least 12 characters. Keep your password somewhere safe. There is no email reset.</small><label class="check-row"><input name="guest" type="checkbox"> Copy guest progress from this browser</label>' : '') +
+        '<button type="submit" class="button primary">' + (register ? 'Create account' : 'Sign in') + '</button></form><div class="round-actions"><button class="button secondary" data-account-action="auth-mode">' + (register ? 'I already have an account' : 'Create an account') + '</button></div>'
+      : '<div class="round-actions"><a class="button primary" href="' + accountSite + '/#profiles">Open Road Ready sign-in</a></div>';
+    return heading + error + '<div class="practice-layout"><section class="panel"><h2>' + (register ? 'Create a Road Ready account' : 'Sign in to Road Ready') +
+      '</h2><p>Use your Road Ready username and password to resume on any device.</p>' + content + '</section>' + guest + '</div>';
   }
   const conflict = cloud.conflict
     ? '<section class="panel section"><h2>Progress changed on another device</h2><p>Choose which version to keep for ' + safe(cloud.active.name) + '.</p><div class="round-actions"><button class="button primary" data-account-action="use-cloud">Use synced progress</button><button class="button secondary" data-account-action="use-local">Save this device’s progress</button></div></section>'
@@ -67,7 +79,8 @@ function accountPage() {
         : '<button class="button small secondary" data-profile="' + safe(id) + '">Select<span class="sr-only"> ' + safe(name) + '</span></button>') + '</li>').join('') + '</ul>'
     : '<p>Create your first profile to start syncing your practice.</p>';
   return heading + error + '<div class="practice-layout"><section class="panel"><h2>Your profiles</h2>' + learnerCards +
-    '<div class="round-actions"><a class="button secondary" href="/signout-with-chatgpt?return_to=%2F%23profiles" target="_top" data-signout>Sign out</a></div></section>' +
+    '<div class="round-actions"><button class="button secondary" data-account-action="signout">Sign out</button>' +
+    (cloud.canImportPrevious ? '<button class="button secondary" data-account-action="import-previous">Import previous profiles</button>' : '') + '</div></section>' +
     '<section class="panel"><h2>Create a learner profile</h2><form id="profile-form"><label>Profile name<input name="name" maxlength="40" autocomplete="off" required></label><label class="check-row"><input name="guest" type="checkbox"> Copy guest progress from this browser</label><label>Or import a guest progress file<input name="backup" type="file" accept=".json,application/json"></label><button type="submit" class="button primary">Create profile</button></form></section></div>' + conflict + '<div class="section">' + guest + '</div>';
 }
 
@@ -76,9 +89,9 @@ async function initAccount() {
   cloud.loading = true;
   if (location.hash === '#profiles') render();
   try {
-    const {profiles} = await accountRequest('');
-    cloud.signedIn = true;
-    cloud.profiles = profiles;
+    const session = await requestJSON('/api/session');
+    if (!session.username) return;
+    const profiles = await refreshProfiles();
     const last = sessionValue(selectionKey);
     if (profiles.some(({id}) => id === last)) await selectProfile(last, false);
     else if (location.hash === '#round' && !round) location.hash = 'profiles';
@@ -88,6 +101,35 @@ async function initAccount() {
     cloud.loading = false;
     render();
   }
+}
+
+async function refreshProfiles() {
+  const {profiles,canImportPrevious} = await accountRequest('');
+  cloud.signedIn = true;
+  cloud.profiles = profiles;
+  cloud.canImportPrevious = canImportPrevious;
+  return profiles;
+}
+
+async function submitCredentials(form) {
+  const data = new FormData(form);
+  const register = cloud.authMode === 'register';
+  if (register && data.get('password') !== data.get('confirmation')) throw new Error('The passwords do not match.');
+  const session = await requestJSON('/api/session/' + (register ? 'register' : 'login'), 'POST', {
+    username:data.get('username'), password:data.get('password')
+  });
+  form.reset();
+  cloud.error = '';
+  const profiles = await refreshProfiles();
+  const selected = session.profileId || (profiles.length === 1 ? profiles[0].id : null);
+  if (selected) {
+    await selectProfile(selected);
+    if (register && data.has('guest') && cloud.active?.id === selected) {
+      loadProgress(guestProgress);
+      save();
+    }
+  }
+  render();
 }
 
 function applyProfile(profile) {
@@ -211,7 +253,7 @@ async function createProfile(form) {
 
 function showAccountError(error) {
   cloud.error = error?.message || 'Profile storage is temporarily unavailable.';
-  const form = document.querySelector('#profile-form');
+  const form = document.querySelector('#credentials-form, #profile-form');
   if (form) {
     let notice = form.querySelector('[role="alert"]');
     if (!notice) {
@@ -226,7 +268,25 @@ function showAccountError(error) {
 
 async function accountAction(action) {
   if (action === 'download') return backupGuest();
-  if (action === 'retry') {
+  if (action === 'auth-mode') {
+    cloud.authMode = cloud.authMode === 'login' ? 'register' : 'login';
+    cloud.error = '';
+  } else if (action === 'signout') {
+    if (cloud.active && !await syncProfile()) return render();
+    await requestJSON('/api/session/logout','POST',{});
+    cloud.active = null;
+    cloud.signedIn = false;
+    cloud.profiles = [];
+    cloud.canImportPrevious = false;
+    cloud.authMode = 'login';
+    cloud.error = '';
+    sessionValue(selectionKey,null);
+    loadProgress(guestProgress);
+    location.hash = 'profiles';
+  } else if (action === 'import-previous') {
+    await accountRequest('/import','POST',{});
+    await refreshProfiles();
+  } else if (action === 'retry') {
     await syncProfile();
   } else if (action === 'guest') {
     if (!await syncProfile()) return render();

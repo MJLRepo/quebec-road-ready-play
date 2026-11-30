@@ -422,14 +422,6 @@ function render(focus = false) {
 }
 
 main.addEventListener('click', (event) => {
-  if (event.target.closest('[data-signout]') && (cloud.dirty || cloud.saving || cloud.conflict)) {
-    event.preventDefault();
-    syncProfile().then((saved) => {
-      if (saved) showAccountError(new Error('Progress saved. Select Sign out again to continue.'));
-      else render();
-    });
-    return;
-  }
   const button = event.target.closest('button');
   if (!button) return;
   const {start:startId, answer, step, action, accountAction:profileAction, profile} = button.dataset;
@@ -466,11 +458,12 @@ main.addEventListener('change', (event) => {
 });
 
 main.addEventListener('submit', (event) => {
-  if (event.target.id === 'profile-form') {
+  if (['credentials-form','profile-form'].includes(event.target.id)) {
     event.preventDefault();
     const button = event.target.querySelector('button[type="submit"]');
     button.disabled = true;
-    createProfile(event.target).catch(showAccountError).finally(() => { button.disabled = false; });
+    const submit = event.target.id === 'credentials-form' ? submitCredentials : createProfile;
+    submit(event.target).catch(showAccountError).finally(() => { button.disabled = false; });
     return;
   }
   if (event.target.id !== 'drive-form') return;
