@@ -19,6 +19,14 @@ const icons = {
   door:'<rect x="9" y="2" width="10" height="20" rx="3"/><path d="M9 8h10M9 17h10M9 10l-6 4v4l6-3"/>'
 };
 const icon = (name) => '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + icons[name] + '</svg>';
+const hazardIconLabels = {
+  pedestrian:'Pedestrian',
+  parked:'Parked car',
+  cone:'Traffic cone',
+  bike:'Cyclist',
+  bus:'School bus',
+  door:'Opening car door'
+};
 const main = document.querySelector('main');
 const key = 'quebec-road-ready-v1';
 const empty = {xp:0, attempts:[], drives:[], milestones:[], solved:[], bestStreak:0, missed:[]};
@@ -308,7 +316,12 @@ function signArt(sign) {
 }
 
 function scene(item, answered) {
-  return '<div class="scene"><div class="scene-park"></div><div class="scene-road"></div><div class="scene-crosswalk"></div>' + item.choices.map(([symbol, label, left, top], index) => '<button type="button" class="hotspot hotspot-' + symbol + (answered && item.items[0][0] === symbol ? ' correct' : '') + (answered && answered.value === label && !answered.correct ? ' wrong' : '') + '" style="--x:' + left + ';--y:' + top + '" data-answer="' + index + '" aria-label="' + safe(label) + '" title="' + safe(label) + '"' + (answered ? ' disabled' : '') + '>' + icon(symbol) + '</button>').join('') + '</div>';
+  const markers = item.choices.map(([symbol, label, left, top], index) => '<button type="button" class="hotspot hotspot-' + symbol + (answered && item.items[0][0] === symbol ? ' correct' : '') + (answered && answered.value === label && !answered.correct ? ' wrong' : '') + '" style="--x:' + left + ';--y:' + top + '" data-answer="' + index + '" aria-label="' + safe(label) + '" title="' + safe(label) + '"' + (answered ? ' disabled' : '') + '>' + icon(symbol) + '</button>').join('');
+  const keyItems = item.choices.map(([symbol]) =>
+    '<li><span class="scene-key-icon hotspot-' + symbol + '">' + icon(symbol) + '</span>' + safe(hazardIconLabels[symbol]) + '</li>'
+  ).join('');
+  return '<div class="scene"><div class="scene-park"></div><div class="scene-road"></div><div class="scene-crosswalk"></div>' + markers +
+    '</div><section class="scene-key"><h3>Icon legend</h3><ul role="list">' + keyItems + '</ul></section>';
 }
 
 function sequence(item, answered) {
