@@ -8,6 +8,7 @@
   <title>Québec Road Ready</title>
   <link rel="stylesheet" href="styles.css">
   <script src="content.js" defer></script>
+  <script src="accounts.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -18,9 +19,10 @@
       <nav aria-label="Main navigation">
         <a href="#dashboard">Home</a><a href="#games">Play</a><a href="#progress">Progress</a><a href="#practice">Practice log</a>
       </nav>
-      <a class="xp-pill" href="#progress"><span aria-hidden="true">✦</span> <strong id="header-xp">0 XP</strong></a>
+      <div class="header-account"><a class="xp-pill" href="#progress"><span aria-hidden="true">✦</span> <strong id="header-xp">0 XP</strong></a><a id="header-profile" class="profile-link" href="#profiles">Sign in</a></div>
     </div>
   </header>
+  <p id="account-sync-notice" class="storage-warning" role="status" hidden><span></span> <a href="#profiles">Learner profiles</a></p>
   <main id="main" tabindex="-1"></main>
   <footer class="site-footer"><span>Road Ready · Québec Class 5 study companion</span><a href="#resources">Official resources</a></footer>
 </body>

@@ -24,13 +24,115 @@ const key = 'quebec-road-ready-v1';
 const empty = {xp:0, attempts:[], drives:[], milestones:[], solved:[], bestStreak:0, missed:[]};
 const allItems = [...questions, ...sequences, ...hazards];
 const reviewGame = {id:'review', title:'Retry missed questions', icon:'list', tone:'peach'};
-let state = {...empty};
+const itemById = new Map(allItems.map((item) => [item.id,item]));
+let guestProgress = normalizedProgress(null);
+let state;
 let storageAvailable = true;
-try { state = {...empty, ...JSON.parse(localStorage.getItem(key) || '{}')}; } catch { storageAvailable = false; }
 let round = null;
+try { guestProgress = normalizedProgress(JSON.parse(localStorage.getItem(key) || '{}')); } catch { storageAvailable = false; }
+loadProgress(guestProgress);
+
+function allowedNumber(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function normalizedProgress(value) {
+  const data = value && typeof value === 'object' ? value : {};
+  const list = (name) => Array.isArray(data[name]) ? data[name] : [];
+  return {
+    xp:allowedNumber(data.xp) ? data.xp : 0,
+    bestStreak:allowedNumber(data.bestStreak) ? data.bestStreak : 0,
+    attempts:list('attempts').filter((entry) => entry && gameMeta(entry.game) &&
+      allowedNumber(entry.total) && entry.total > 0 && allowedNumber(entry.correct) && entry.correct <= entry.total)
+      .map(({game, total, correct, sections: scores}) => ({
+        game, total, correct,
+        ...(Array.isArray(scores) ? {sections:scores.filter((score) => score && sections.some(({id}) => id === score.id) &&
+          allowedNumber(score.total) && score.total > 0 && allowedNumber(score.correct) && score.correct <= score.total)
+          .map(({id,total,correct}) => ({id,total,correct}))} : {})
+      })),
+    drives:list('drives').filter((drive) => drive && typeof drive.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(drive.date) &&
+      Number.isFinite(Date.parse(drive.date)) && allowedNumber(drive.minutes) && drive.minutes > 0 && drive.minutes <= 600 &&
+      Number.isInteger(drive.skill) && Boolean(skills[drive.skill]))
+      .map(({date,minutes,skill,notes}) => ({date,minutes,skill,notes:typeof notes === 'string' ? notes.slice(0,400) : ''})),
+    milestones:[...new Set(list('milestones').filter((id) => Number.isInteger(id) && Boolean(stages[id])))],
+    solved:[...new Set(list('solved').filter((id) => itemById.has(id)))],
+    missed:[...new Set(list('missed').filter((id) => itemById.has(id)))],
+    savedRound:data.savedRound && typeof data.savedRound === 'object' && !Array.isArray(data.savedRound) ? data.savedRound : null
+  };
+}
+
+function gameMeta(game) {
+  return game === 'review' ? reviewGame : games.find((entry) => entry.id === game);
+}
+
+function optionList(item) {
+  return item.options || item.steps || item.items;
+}
+
+function isCorrect(item, value) {
+  if (item.steps) return Array.isArray(value) && item.steps.every((step, index) => step === value[index]);
+  return value === (item.items ? item.items[0][1] : item.answer);
+}
+
+function currentProgress() {
+  const savedRound = round && !round.done ? {
+    game:round.meta.id, index:round.index,
+    items:round.items.map((item) => ({id:item.id, order:item.choices.map((choice) => optionList(item).indexOf(choice))})),
+    answers:round.answers.map(({value}) => value),
+    selected:round.selected
+  } : null;
+  return {...state, savedRound};
+}
+
+function loadProgress(value) {
+  const {savedRound, ...progress} = normalizedProgress(value);
+  state = progress;
+  round = restoreRound(savedRound);
+}
+
+function restoreRound(saved) {
+  if (!saved || !gameMeta(saved.game) || !Array.isArray(saved.items) || !Array.isArray(saved.answers) || !allowedNumber(saved.index) ||
+      saved.index >= saved.items.length || saved.items.length > 24 ||
+      ![saved.index, saved.index + 1].includes(saved.answers.length)) return null;
+  const items = [];
+  for (const entry of saved.items) {
+    const item = itemById.get(entry?.id);
+    if (!item || !Array.isArray(entry.order)) return null;
+    const options = optionList(item);
+    if (entry.order.length !== options.length || new Set(entry.order).size !== options.length ||
+        !entry.order.every((index) => Number.isInteger(index) && index >= 0 && index < options.length)) return null;
+    items.push({...item, choices:entry.order.map((index) => options[index])});
+  }
+  if (new Set(items.map(({id}) => id)).size !== items.length ||
+      (saved.game === 'mock' && !sections.every(({id}) => items.filter((item) => examSection(item) === id).length === 8))) return null;
+  const selected = Array.isArray(saved.selected) ? saved.selected : [];
+  const answers = [];
+  let streak = 0;
+  let bestStreak = 0;
+  for (const [index, value] of saved.answers.entries()) {
+    const item = items[index];
+    const valid = item.steps
+      ? Array.isArray(value) && value.length === item.steps.length && new Set(value).size === value.length && value.every((step) => item.steps.includes(step))
+      : item.items ? item.items.some(([,label]) => label === value) : item.options.includes(value);
+    if (!valid) return null;
+    const correct = isCorrect(item, value);
+    answers.push({value, correct});
+    streak = correct ? streak + 1 : 0;
+    bestStreak = Math.max(bestStreak, streak);
+  }
+  if (selected.length && (!items[saved.index].steps || new Set(selected).size !== selected.length ||
+      !selected.every((step) => items[saved.index].steps.includes(step)))) return null;
+  return {meta:gameMeta(saved.game), items, index:saved.index, answers, selected, done:false, earned:0, streak, bestStreak};
+}
 
 function save() {
-  try { localStorage.setItem(key, JSON.stringify(state)); storageAvailable = true; } catch { storageAvailable = false; }
+  const progress = currentProgress();
+  if (cloud.active) {
+    queueProfileSave(progress);
+  } else {
+    guestProgress = progress;
+    try { localStorage.setItem(key, JSON.stringify(guestProgress)); storageAvailable = true; } catch { storageAvailable = false; }
+  }
   document.querySelector('#header-xp').textContent = state.xp + ' XP';
 }
 
@@ -62,6 +164,13 @@ function gameCard(game) {
 }
 
 function gameList() { return '<div class="game-grid">' + games.map(gameCard).join('') + '</div>'; }
+
+function resumePanel() {
+  if (!round || round.done) return '';
+  return '<section class="panel resume-panel"><div><h2>Pick up where you left off</h2><p>' +
+    round.meta.title + ' · Question ' + (round.index + 1) + ' of ' + round.items.length +
+    '</p></div><a class="button primary" href="#round">Resume round</a></section>';
+}
 
 function reviewButton() {
   const count = state.missed.length;
@@ -98,7 +207,7 @@ function roadmap() {
 }
 
 function dashboard() {
-  return '<section class="hero"><div class="hero-content"><span class="eyebrow">QUÉBEC DRIVING PRACTICE</span><h1>Get road<br>ready<span>.</span></h1><p>Learn the rules, play the scenarios, and track your progress from your learner’s licence to the road test and beyond.</p><div class="hero-actions"><button class="button primary" data-start="learner">Start practising</button><a class="button ghost" href="#practice">Log a drive</a></div></div>' + artwork() + '</section>' + stats() + '<section class="section"><div class="section-heading"><div><h2>Practice arcade</h2><p>Pick a skill and play a round.</p></div></div>' + gameList() + '</section><div class="section">' + roadmap() + '</div>';
+  return '<section class="hero"><div class="hero-content"><span class="eyebrow">QUÉBEC DRIVING PRACTICE</span><h1>Get road<br>ready<span>.</span></h1><p>Learn the rules, play the scenarios, and track your progress from your learner’s licence to the road test and beyond.</p><div class="hero-actions"><button class="button primary" data-start="learner">Start practising</button><a class="button ghost" href="#practice">Log a drive</a></div></div>' + artwork() + '</section>' + resumePanel() + stats() + '<section class="section"><div class="section-heading"><div><h2>Practice arcade</h2><p>Pick a skill and play a round.</p></div></div>' + gameList() + '</section><div class="section">' + roadmap() + '</div>';
 }
 
 function title(heading, description) {
@@ -141,8 +250,9 @@ function resources() {
 }
 
 function start(game) {
-  const meta = game === 'review' ? reviewGame : games.find((entry) => entry.id === game);
+  const meta = gameMeta(game);
   if (!meta) return;
+  if (round && !round.done && !window.confirm('Start a new round and replace the unfinished round?')) return;
   const masteredLast = new Set(state.solved.filter((id) => !state.missed.includes(id)));
   const practicePool = (items, count) => shuffle(items)
     .sort((a,b) => Number(masteredLast.has(a.id)) - Number(masteredLast.has(b.id))).slice(0, count);
@@ -163,9 +273,10 @@ function start(game) {
     mock: () => sections.flatMap(({id}) => shuffle(questions.filter((item) => examSection(item) === id)).slice(0, 8)),
     review: () => shuffle(allItems.filter((item) => state.missed.includes(item.id))).slice(0, 12)
   };
-  const items = pools[game]().map((item) => ({...item, choices:shuffle(item.options || item.steps || item.items)}));
+  const items = pools[game]().map((item) => ({...item, choices:shuffle(optionList(item))}));
   if (!items.length) return;
   round = {meta, items, index:0, answers:[], selected:[], done:false, earned:0, streak:0, bestStreak:0};
+  save();
   if (location.hash !== '#round') location.hash = 'round';
   else render(true);
 }
@@ -232,10 +343,11 @@ function session() {
 function record(value) {
   if (!round || round.done || round.answers[round.index]) return;
   const item = round.items[round.index];
-  const correct = item.steps ? item.steps.every((step, index) => step === value[index]) : value === (item.items ? item.items[0][1] : item.answer);
+  const correct = isCorrect(item,value);
   round.answers.push({value, correct});
   round.streak = correct ? round.streak + 1 : 0;
   round.bestStreak = Math.max(round.bestStreak, round.streak);
+  save();
   render();
   document.querySelector('#feedback, #next')?.focus();
 }
@@ -245,6 +357,7 @@ function next() {
   if (round.index < round.items.length - 1) {
     round.index++;
     round.selected = [];
+    save();
     return render(true);
   }
   round.done = true;
@@ -286,8 +399,8 @@ function results() {
 
 const routes = {
   dashboard,
-  games:() => title('Practice arcade', 'Play focused mini-games or take a 24-question practice test.') + gameList() + studyCoverage(),
-  progress, practice, resources, round:session
+  games:() => title('Practice arcade', 'Play focused mini-games or take a 24-question practice test.') + resumePanel() + gameList() + studyCoverage(),
+  progress, practice, resources, round:session, profiles:accountPage
 };
 
 function render(focus = false) {
@@ -298,8 +411,10 @@ function render(focus = false) {
     else link.removeAttribute('aria-current');
   });
   document.querySelector('#header-xp').textContent = state.xp + ' XP';
-  main.innerHTML = (storageAvailable ? '' : '<p class="storage-warning" role="status">Browser storage is unavailable. Progress may be lost when this page closes.</p>') + routes[page]();
-  document.querySelector('.site-footer span').textContent = 'Road Ready · Progress saved in this browser';
+  accountHeader();
+  const notice = !cloud.active && !storageAvailable ? '<p class="storage-warning" role="status">Browser storage is unavailable. Guest progress may be lost when this page closes.</p>' : '';
+  main.innerHTML = notice + routes[page]();
+  document.querySelector('.site-footer span').textContent = cloud.active ? 'Road Ready · Synced learner profile' : 'Road Ready · Guest progress saved in this browser';
   if (focus) {
     main.focus({preventScroll:true});
     window.scrollTo(0, 0);
@@ -307,9 +422,22 @@ function render(focus = false) {
 }
 
 main.addEventListener('click', (event) => {
+  if (event.target.closest('[data-signout]') && (cloud.dirty || cloud.saving || cloud.conflict)) {
+    event.preventDefault();
+    syncProfile().then((saved) => {
+      if (saved) showAccountError(new Error('Progress saved. Select Sign out again to continue.'));
+      else render();
+    });
+    return;
+  }
   const button = event.target.closest('button');
   if (!button) return;
-  const {start:startId, answer, step, action} = button.dataset;
+  const {start:startId, answer, step, action, accountAction:profileAction, profile} = button.dataset;
+  if (profileAction) return accountAction(profileAction).catch(showAccountError);
+  if (profile) {
+    button.disabled = true;
+    return selectProfile(profile).catch(showAccountError).finally(() => { button.disabled = false; });
+  }
   if (startId) return start(startId);
   if (!round || round.done) return;
   const item = round.items[round.index];
@@ -319,6 +447,7 @@ main.addEventListener('click', (event) => {
   if (step !== undefined || action === 'undo') {
     if (step !== undefined) round.selected.push(item.choices[Number(step)]);
     else round.selected.pop();
+    save();
     render();
     const target = round.selected.length === item.steps.length
       ? '[data-action="check-order"]' : '[data-step]:not([disabled])';
@@ -337,6 +466,13 @@ main.addEventListener('change', (event) => {
 });
 
 main.addEventListener('submit', (event) => {
+  if (event.target.id === 'profile-form') {
+    event.preventDefault();
+    const button = event.target.querySelector('button[type="submit"]');
+    button.disabled = true;
+    createProfile(event.target).catch(showAccountError).finally(() => { button.disabled = false; });
+    return;
+  }
   if (event.target.id !== 'drive-form') return;
   event.preventDefault();
   const data = new FormData(event.target);
@@ -357,4 +493,6 @@ main.addEventListener('submit', (event) => {
 });
 
 window.addEventListener('hashchange', () => render(true));
+window.addEventListener('online', () => { if (cloud.active && cloud.dirty) syncProfile(); });
 render();
+initAccount();
