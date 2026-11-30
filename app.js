@@ -21,7 +21,9 @@ const icons = {
 const icon = (name) => '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + icons[name] + '</svg>';
 const main = document.querySelector('main');
 const key = 'quebec-road-ready-v1';
-const empty = {xp:0, attempts:[], drives:[], milestones:[], solved:[], bestStreak:0};
+const empty = {xp:0, attempts:[], drives:[], milestones:[], solved:[], bestStreak:0, missed:[]};
+const allItems = [...questions, ...sequences, ...hazards];
+const reviewGame = {id:'review', title:'Retry missed questions', icon:'list', tone:'peach'};
 let state = {...empty};
 let storageAvailable = true;
 try { state = {...empty, ...JSON.parse(localStorage.getItem(key) || '{}')}; } catch { storageAvailable = false; }
@@ -61,6 +63,23 @@ function gameCard(game) {
 
 function gameList() { return '<div class="game-grid">' + games.map(gameCard).join('') + '</div>'; }
 
+function reviewButton() {
+  const count = state.missed.length;
+  return count ? '<button class="button secondary" data-start="review">Retry missed questions (' + count + ')</button>' : '';
+}
+
+function studyCoverage() {
+  const lastTest = state.attempts.findLast((attempt) => attempt.game === 'mock' && attempt.sections);
+  return '<section class="panel section"><h2>Knowledge test study progress</h2><p>Mastery counts questions you have answered correctly at least once. The SAAQ requires 75% in each test section. ' + sourceLink('exam') + '</p><div class="study-sections">' +
+    sections.map(({id, label, game, source}) => {
+      const items = questions.filter((item) => examSection(item) === id);
+      const correct = items.filter((item) => state.solved.includes(item.id)).length;
+      const latest = lastTest?.sections.find((entry) => entry.id === id);
+      return '<article><h3>' + label + '</h3><p>' + correct + ' of ' + items.length + ' mastered</p><progress aria-label="' + label + ' mastery" max="' + items.length + '" value="' + correct + '"></progress>' +
+        (latest ? '<p>Latest practice test: ' + latest.correct + '/' + latest.total + '</p>' : '') + '<button class="button small secondary" data-start="' + game + '">Practise<span class="sr-only"> ' + label + '</span></button> ' + sourceLink(source) + '</article>';
+    }).join('') + '</div>' + (state.missed.length ? '<div class="round-actions">' + reviewButton() + '</div>' : '') + '</section>';
+}
+
 function totals() {
   return {minutes:state.drives.reduce((sum, drive) => sum + drive.minutes, 0), correct:state.attempts.reduce((sum, attempt) => sum + attempt.correct, 0), answered:state.attempts.reduce((sum, attempt) => sum + attempt.total, 0)};
 }
@@ -93,11 +112,11 @@ function progress() {
     ['First Drive','Finish your first round.',state.attempts.length > 0],
     ['Clean Run','Score 100% in a round.',state.attempts.some((attempt) => attempt.correct === attempt.total)],
     ['Road Time','Log a supervised drive.',state.drives.length > 0],
-    ['Arcade Tour','Finish every activity.',new Set(state.attempts.map((attempt) => attempt.game)).size === games.length]
+    ['Arcade Tour','Finish every activity.',games.every((game) => state.attempts.some((attempt) => attempt.game === game.id))]
   ];
   return title('Your progress','See how your practice adds up, online and behind the wheel.') + stats() +
     '<section class="panel section"><h2>Level ' + level + '</h2><p>' + (50 - state.xp % 50) + ' XP to the next level · ' + (answered ? Math.round(correct / answered * 100) + '% overall accuracy' : 'Accuracy appears after your first round') + ' · Best streak ' + state.bestStreak + '</p><progress aria-label="XP towards the next level" max="50" value="' + state.xp % 50 + '"></progress><p class="muted">Earn 10 XP the first time you answer an item correctly in a completed round.</p></section>' +
-    '<section class="section"><div class="section-heading"><h2>Badges</h2></div><div class="badges">' + badges.map(([label, text, unlocked]) => '<article class="panel badge"><span class="game-icon ' + (unlocked ? 'peach' : 'blue') + '">' + icon(unlocked ? 'star' : 'lock') + '</span><h3>' + label + '</h3><p>' + text + '</p><small>' + (unlocked ? 'Earned' : 'Locked') + '</small></article>').join('') + '</div></section>' + '<div class="section">' + roadmap() + '</div>';
+    studyCoverage() + '<section class="section"><div class="section-heading"><h2>Badges</h2></div><div class="badges">' + badges.map(([label, text, unlocked]) => '<article class="panel badge"><span class="game-icon ' + (unlocked ? 'peach' : 'blue') + '">' + icon(unlocked ? 'star' : 'lock') + '</span><h3>' + label + '</h3><p>' + text + '</p><small>' + (unlocked ? 'Earned' : 'Locked') + '</small></article>').join('') + '</div></section>' + '<div class="section">' + roadmap() + '</div>';
 }
 
 function today() {
@@ -122,17 +141,30 @@ function resources() {
 }
 
 function start(game) {
-  const meta = games.find((entry) => entry.id === game);
+  const meta = game === 'review' ? reviewGame : games.find((entry) => entry.id === game);
   if (!meta) return;
+  const masteredLast = new Set(state.solved.filter((id) => !state.missed.includes(id)));
+  const practicePool = (items, count) => shuffle(items)
+    .sort((a,b) => Number(masteredLast.has(a.id)) - Number(masteredLast.has(b.id))).slice(0, count);
+  const learnerGroups = [
+    ['vehicle-setup','tyre-pressure','loose-objects','backing-scan'],
+    ['blind','following-gap','rear-close','curve-speed'],
+    ['stop','yield','flash-red','yellow-centre','round-enter','four-way'],
+    ['drowsiness','learner-alcohol','phone-red','snow','hydroplane'],
+    ['school','accompany','curfew']
+  ];
   const pools = {
-    signs: () => shuffle(questions.filter((item) => item.game === 'signs')),
-    decisions: () => shuffle(questions.filter((item) => item.game === 'decisions')),
+    signs: () => practicePool(questions.filter((item) => examSection(item) === 'signs'), 8),
+    decisions: () => practicePool(questions.filter((item) => examSection(item) === 'rules'), 8),
+    skills: () => practicePool(questions.filter((item) => examSection(item) === 'skills'), 8),
     hazards: () => shuffle(hazards),
     sequence: () => shuffle(sequences),
-    learner: () => shuffle(questions.filter((item) => ['school','accompany','curfew','stop','yield','four-way','snow','blind'].includes(item.id))),
-    mock: () => shuffle(Object.entries({signs:3, decisions:3, licence:3, conditions:3}).flatMap(([category, count]) => shuffle(questions.filter((item) => item.game === category)).slice(0, count)))
+    learner: () => shuffle(learnerGroups.flatMap((ids) => practicePool(questions.filter((item) => ids.includes(item.id)), 2))),
+    mock: () => sections.flatMap(({id}) => shuffle(questions.filter((item) => examSection(item) === id)).slice(0, 8)),
+    review: () => shuffle(allItems.filter((item) => state.missed.includes(item.id))).slice(0, 12)
   };
   const items = pools[game]().map((item) => ({...item, choices:shuffle(item.options || item.steps || item.items)}));
+  if (!items.length) return;
   round = {meta, items, index:0, answers:[], selected:[], done:false, earned:0, streak:0, bestStreak:0};
   if (location.hash !== '#round') location.hash = 'round';
   else render(true);
@@ -141,6 +173,25 @@ function start(game) {
 function signArt(sign) {
   const contents = {stop:'ARRÊT', yield:'', speed:'<small>MAXIMUM</small><b>50</b>', crosswalk:icon('pedestrian'), 'no-right':'<b>↱</b><i></i>'};
   const labels = {stop:'Red octagonal sign reading ARRÊT', yield:'Inverted white triangle with a broad red border', speed:'White sign reading MAXIMUM 50', crosswalk:'Pedestrian crossing sign', 'no-right':'Sign showing a right-turn arrow crossed out beside a red traffic light'};
+  const signals = {'flash-red':'Flashing red traffic light', 'flash-amber':'Flashing yellow traffic light', 'steady-amber':'Steady yellow traffic light', 'steady-green':'Steady green traffic light'};
+  if (signals[sign]) {
+    return '<div class="sign-stage"><div class="study-signal ' + sign + '" role="img" aria-label="' + signals[sign] + '"><i></i><i></i><i></i></div></div>';
+  }
+  const newSigns = {
+    'rail-lights':['Railway crossing lights flashing red','<b>×</b><span><i></i><i></i></span>'],
+    work:['Orange diamond with a road work symbol', '<b>⚒</b>'],
+    curve:['Yellow diamond with a curved arrow pointing up and right','<b>↱</b>'],
+    'no-entry':['Red disc with a horizontal white bar',''],
+    slow:['Orange triangle with a red border fixed to the back of a vehicle',''],
+    'dashed-white':['Broken white line between travel lanes','<i></i>'],
+    'solid-yellow':['Solid yellow line in the middle of a road','<i></i>'],
+    'double-yellow':['Two solid yellow centre lines','<i></i><i></i>'],
+    'red-x':['Red X illuminated above the lane','<b>×</b>']
+  };
+  if (newSigns[sign]) {
+    const [label, art] = newSigns[sign];
+    return '<div class="sign-stage"><div class="study-sign study-' + sign + '" role="img" aria-label="' + label + '">' + art + '</div></div>';
+  }
   return '<div class="sign-stage"><div class="sign-display sign-' + sign + '" role="img" aria-label="' + labels[sign] + '">' + contents[sign] + '</div></div>';
 }
 
@@ -167,6 +218,7 @@ function session() {
   const answered = answers[index];
   const isMock = meta.id === 'mock';
   const reveal = isMock ? null : answered;
+  const sectionLabel = isMock ? sections.find(({id}) => id === examSection(item)).label : '';
   let interaction;
   if (item.steps) interaction = sequence(item, reveal);
   else if (item.items) interaction = scene(item, reveal);
@@ -174,7 +226,7 @@ function session() {
     const result = reveal && option === item.answer ? ' correct' : reveal && option === reveal.value ? ' wrong' : '';
     return '<button class="option' + result + (isMock && answered?.value === option ? ' selected' : '') + '" data-answer="' + position + '"' + (answered ? ' disabled' : '') + '><span>' + String.fromCharCode(65 + position) + '</span>' + safe(option) + '</button>';
   }).join('') + '</div>';
-  return '<div class="round-shell"><a class="back-link" href="#games">‹ All activities</a><section class="panel round-panel"><div class="round-meta"><span class="game-icon ' + meta.tone + '">' + icon(meta.icon) + '</span><h1>' + meta.title + '</h1></div><div class="round-count"><span>Question ' + (index + 1) + ' of ' + items.length + '</span>' + (!isMock ? '<span>Streak ' + streak + '</span>' : '') + '</div><progress aria-label="Round progress" max="' + items.length + '" value="' + answers.length + '"></progress><h2>' + item.prompt + '</h2>' + interaction + (reveal ? feedback(item, reveal) : '') + (answered ? '<div class="round-actions"><button id="next" class="button primary" data-action="next">' + (index === items.length - 1 ? 'See results' : 'Next question') + '</button></div>' : '') + '</section></div>';
+  return '<div class="round-shell"><a class="back-link" href="#games">‹ All activities</a><section class="panel round-panel"><div class="round-meta"><span class="game-icon ' + meta.tone + '">' + icon(meta.icon) + '</span><h1>' + meta.title + '</h1></div><div class="round-count"><span>Question ' + (index + 1) + ' of ' + items.length + '</span><span>' + (isMock ? sectionLabel : 'Streak ' + streak) + '</span></div><progress aria-label="Round progress" max="' + items.length + '" value="' + answers.length + '"></progress><h2>' + item.prompt + '</h2>' + interaction + (reveal ? feedback(item, reveal) : '') + (answered ? '<div class="round-actions"><button id="next" class="button primary" data-action="next">' + (index === items.length - 1 ? 'See results' : 'Next question') + '</button></div>' : '') + '</section></div>';
 }
 
 function record(value) {
@@ -197,29 +249,44 @@ function next() {
   }
   round.done = true;
   const solved = round.items.filter((item, index) => round.answers[index].correct).map((item) => item.id);
+  const missed = round.items.filter((item, index) => !round.answers[index].correct).map((item) => item.id);
   const distinct = solved.filter((id) => !state.solved.includes(id));
   round.earned = distinct.length * 10;
   state.xp += round.earned;
   state.solved.push(...distinct);
+  state.missed = [...new Set([...state.missed.filter((id) => !solved.includes(id)), ...missed])];
   state.bestStreak = Math.max(state.bestStreak, round.bestStreak);
-  state.attempts.push({game:round.meta.id, correct:solved.length, total:round.items.length});
+  if (round.meta.id === 'mock') {
+    round.sectionScores = sections.map(({id}) => {
+      const items = round.items.filter((item) => examSection(item) === id);
+      return {id, total:items.length, correct:items.filter((item) => solved.includes(item.id)).length};
+    });
+  }
+  state.attempts.push({game:round.meta.id, correct:solved.length, total:round.items.length, sections:round.sectionScores});
   save();
   render(true);
 }
 
 function results() {
   const correct = round.answers.filter((answer) => answer.correct).length;
-  return '<div class="round-shell"><section class="panel result-hero"><span class="game-icon mint">' + icon('flag') + '</span><h1>Round complete</h1><p>' + round.meta.title + '</p><div class="result-score">' + correct + '<small> / ' + round.items.length + '</small></div><p>+' + round.earned + ' XP · Best streak ' + round.bestStreak + '</p><div class="round-actions"><button class="button primary" data-start="' + round.meta.id + '">Play again</button><a class="button secondary" href="#progress">View progress</a></div></section><section class="panel section"><h2>Answer review</h2><div class="review">' +
+  const scorecard = round.sectionScores ? '<section class="panel section"><h2>Practice test results by section</h2><p>' +
+    (round.sectionScores.every(({correct, total}) => correct / total >= .75)
+      ? 'You reached the 75% practice benchmark in all three sections.'
+      : 'Keep studying any section below 75%, even if your overall score is higher.') + '</p><ul class="section-scores">' +
+    round.sectionScores.map(({id, correct, total}) => '<li><span>' + sections.find((section) => section.id === id).label +
+      '</span><strong>' + correct + '/' + total + ' · ' + (correct / total >= .75 ? 'Benchmark met' : 'Needs practice') + '</strong></li>').join('') +
+    '</ul><p class="resource-link">' + sourceLink('exam') + '</p></section>' : '';
+  return '<div class="round-shell"><section class="panel result-hero"><span class="game-icon mint">' + icon('flag') + '</span><h1>Round complete</h1><p>' + round.meta.title + '</p><div class="result-score">' + correct + '<small> / ' + round.items.length + '</small></div><p>+' + round.earned + ' XP · Best streak ' + round.bestStreak + '</p><div class="round-actions">' + (round.meta.id === 'review' ? '' : '<button class="button primary" data-start="' + round.meta.id + '">Play again</button>') + reviewButton() + '<a class="button secondary" href="#progress">View progress</a></div></section>' + scorecard + '<section class="panel section"><h2>Answer review</h2><div class="review">' +
     round.items.map((item, index) => {
       const answer = round.answers[index];
       const solution = item.steps?.join(' → ') || item.items?.[0][1] || item.answer;
-      return '<article><span class="' + (answer.correct ? 'review-right' : 'review-wrong') + '">' + (answer.correct ? 'Correct' : 'Review') + '</span><h3>' + item.prompt + '</h3>' + (!answer.correct ? '<p><strong>Your answer</strong> ' + safe([answer.value].flat().join(' → ')) + '</p>' : '') + '<p><strong>Correct answer</strong> ' + safe(solution) + '</p><p>' + item.reason + '</p>' + sourceLink(item.source) + '</article>';
+      return '<article><span class="' + (answer.correct ? 'review-right' : 'review-wrong') + '">' + (answer.correct ? 'Correct' : 'Review') + '</span><h3>' + item.prompt + '</h3>' + (item.sign ? signArt(item.sign) : '') + (!answer.correct ? '<p><strong>Your answer</strong> ' + safe([answer.value].flat().join(' → ')) + '</p>' : '') + '<p><strong>Correct answer</strong> ' + safe(solution) + '</p><p>' + item.reason + '</p>' + sourceLink(item.source) + '</article>';
     }).join('') + '</div></section></div>';
 }
 
 const routes = {
   dashboard,
-  games:() => title('Practice arcade','Play focused mini-games or test yourself with a mixed round.') + gameList(),
+  games:() => title('Practice arcade', 'Play focused mini-games or take a 24-question practice test.') + gameList() + studyCoverage(),
   progress, practice, resources, round:session
 };
 
